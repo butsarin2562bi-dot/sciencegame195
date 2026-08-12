@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AR Food Chain Game</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- MediaPipe Libraries for AR/Face Tracking -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+    <!-- Tone.js for Sound Effects -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js" crossorigin="anonymous"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700;800&display=swap');
+        
+        body {
+            font-family: 'Sarabun', sans-serif;
+            background-color: #090d16;
+            color: white;
+            user-select: none;
+            overflow: hidden;
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        .mirrored {
+            transform: scaleX(-1);
+        }
+
+        /* Ultra-clear glass layout to keep webcam vision crystal clear */
+        .glass-clear {
+            background: rgba(0, 0, 0, 0.15); /* โปร่งใสมากขึ้น ลดสีดำ */
+            backdrop-filter: blur(4px);
+            -webkit-backdrop-filter: blur(4px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+        }
+
+        .glass-card {
+            background: rgba(0, 0, 0, 0.15); /* โปร่งใสมากขึ้น ลดสีดำ */
+            backdrop-filter: blur(4px);
+            -webkit-backdrop-filter: blur(4px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        /* AR Cursor Style */
+        #ar-cursor {
+            position: fixed;
+            width: 36px;
+            height: 36px;
+            border: 3px solid #4ade80;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 9999;
+            transition: transform 0.1s ease-out, border-color 0.2s, background-color 0.2s;
+            box-shadow: 0 0 15px rgba(74, 222, 128, 0.7), inset 0 0 8px rgba(74, 222, 128, 0.5);
+            background: rgba(74, 222, 128, 0.15);
+        }
+
+        #ar-cursor.blinking {
+            transform: translate(-50%, -50%) scale(0.6);
+            background: rgba(74, 222, 128, 0.9);
+            border-color: #22c55e;
+            box-shadow: 0 0 25px rgba(34, 197, 94, 0.9);
+        }
+
+        /* Hover Effect for Choices */
+        .hovered {
+            border-color: #60a5fa !important;
+            box-shadow: 0 0 20px rgba(96, 165, 250, 0.8) !important;
+            transform: scale(1.05) !important;
+            background: rgba(30, 58, 138, 0.75) !important;
+        }
+
+        .pulse-btn {
+            animation: pulse-shadow 2s infinite;
+        }
+
+        @keyframes pulse-shadow {
+            0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+            70% { box-shadow: 0 0 0 12px rgba(34, 197, 94, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+        }
+
+        .animate-float {
+            animation: float 3s ease-in-out infinite;
+        }
+
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-8px); }
+            100% { transform: translateY(0px); }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Video and Canvas Container -->
+    <div class="fixed inset-0 w-full h-full z-0">
+        <video id="webcam" class="w-full h-full object-cover mirrored" autoplay playsinline></video>
+        <canvas id="output_canvas" class="w-full h-full absolute inset-0 z-10 pointer-events-none"></canvas>
+    </div>
+
+    <!-- Virtual Cursor -->
+    <div id="ar-cursor" class="hidden">
+        <div class="absolute inset-0 m-auto w-1.5 h-1.5 bg-white rounded-full"></div>
+    </div>
+
+    <!-- UI Layer -->
+    <div id="ui-layer" class="fixed inset-0 z-20 flex flex-col justify-between p-2 md:p-4 pointer-events-auto overflow-hidden">
+        
+        <!-- Loading Screen -->
+        <div id="screen-loading" class="absolute inset-0 z-50 glass-clear bg-slate-950/80 flex flex-col items-center justify-center transition-opacity duration-500">
+            <div class="w-16 h-16 border-6 border-slate-700 border-t-green-400 rounded-full animate-spin mb-4 shadow-[0_0_15px_rgba(74,222,128,0.5)]"></div>
+            <h2 class="text-xl md:text-3xl font-bold text-white mb-2">กำลังโหลด AI Model...</h2>
+            <p class="text-gray-300 text-xs md:text-sm text-center max-w-md px-4">
+                ระบบกำลังเตรียมกล้องสำหรับตรวจจับใบหน้าและดวงตา<br>
+                <span class="text-yellow-400 mt-2 block"><i class="fa-solid fa-mouse-pointer mr-1"></i> สามารถใช้เมาส์คลิกเล่นแทนได้ตลอดเวลา</span>
+            </p>
+        </div>
+
+        <!-- Main Menu -->
+        <div id="screen-menu" class="absolute inset-0 z-40 glass-clear bg-slate-950/70 flex flex-col items-center justify-center hidden p-4">
+            <div class="text-center animate-float mb-6">
+                <i class="fa-solid fa-leaf text-4xl md:text-5xl text-green-400 mb-2 inline-block drop-shadow-[0_0_15px_rgba(74,222,128,0.8)]"></i>
+                <h1 class="text-4xl md:text-6xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-green-400 to-blue-400 drop-shadow-lg mb-1">AR Food Chain</h1>
+                <h2 class="text-lg md:text-xl text-yellow-300 font-semibold tracking-wider">Blink & Match</h2>
+            </div>
+            
+            <div class="glass-card p-5 rounded-2xl max-w-lg text-center mb-6 border border-slate-600/50 shadow-xl">
+                <h3 class="text-lg font-bold text-white mb-3 border-b border-slate-600/50 pb-2">
+                    <i class="fa-solid fa-book-open text-green-400 mr-2"></i>วิธีเล่น (How to play)
+                </h3>
+                <ul class="text-left text-gray-200 space-y-2.5 text-xs md:text-sm">
+                    <li class="flex items-start gap-2.5"><i class="fa-solid fa-1 text-green-400 mt-0.5"></i> <span>สังเกต <strong>โซ่อาหาร</strong> ที่ขาดหายไปบนหน้าจอ</span></li>
+                    <li class="flex items-start gap-2.5"><i class="fa-solid fa-2 text-green-400 mt-0.5"></i> <span>ขยับใบหน้าเพื่อเลื่อนเป้าชี้ (AR Cursor) หรือ <strong>ใช้เมาส์ชี้</strong> ที่คำตอบ</span></li>
+                    <li class="flex items-start gap-2.5"><i class="fa-solid fa-3 text-green-400 mt-0.5"></i> <span><strong>กระพริบตา (Blink)</strong> หรือคลิกเมาส์ เพื่อยืนยันคำตอบ</span></li>
+                </ul>
+            </div>
+
+            <button id="btn-start" class="px-8 py-3 bg-gradient-to-r from-green-500 to-emerald-600 rounded-full text-xl font-bold hover:scale-105 transition-transform duration-200 shadow-[0_0_25px_rgba(34,197,94,0.6)] pulse-btn text-white">
+                <i class="fa-solid fa-play mr-2"></i> เริ่มเกม
+            </button>
+        </div>
+
+        <!-- HUD (Heads Up Display) -->
+        <div id="hud" class="w-full flex justify-between items-center hidden mb-1 z-30 px-2">
+            <div class="glass-clear px-4 py-1.5 rounded-xl flex items-center gap-3 border border-white/20 shadow-md">
+                <span class="text-xs md:text-sm text-gray-200 font-semibold">ด่าน <span id="ui-level" class="text-white font-bold text-base md:text-lg">1</span></span>
+                <div class="h-4 w-px bg-slate-500/50"></div>
+                <span class="text-base md:text-xl font-bold text-green-400 flex items-center gap-1.5">
+                    <i class="fa-solid fa-star text-yellow-400 text-sm"></i> <span id="ui-score">0</span>
+                </span>
+            </div>
+            
+            <div class="glass-clear px-4 py-1.5 rounded-xl flex items-center gap-2 border border-white/20 shadow-md">
+                <i class="fa-solid fa-clock text-gray-300 text-xs"></i>
+                <span id="ui-time" class="text-base md:text-lg font-bold text-white tracking-wider">00:00</span>
+            </div>
+
+            <div class="glass-clear px-3 py-1.5 rounded-xl flex items-center gap-3 border border-white/20 shadow-md">
+                <span class="text-[10px] text-gray-300 font-mono">FPS: <span id="ui-fps">0</span></span>
+                <span class="text-xs md:text-sm font-bold text-yellow-300" id="ui-combo-container">
+                    Combo <span class="text-white text-xs">x</span><span id="ui-combo" class="text-base">1</span>
+                </span>
+            </div>
+        </div>
+
+        <!-- Game Board Area -->
+        <div id="game-board" class="flex-1 flex flex-col items-center justify-between hidden relative w-full h-full py-1">
+            <!-- Question Text -->
+            <h2 id="question-text" class="text-sm sm:text-base md:text-xl font-bold text-white text-center glass-clear px-6 py-2 rounded-full border border-white/30 shadow-lg max-w-2xl my-1">
+                เลือกสิ่งมีชีวิตมาเติมในโซ่อาหารให้ถูกต้อง
+            </h2>
+
+            <!-- Food Chain Visualizer (เอาพื้นหลังสีดำรอบนอกออก) -->
+            <div id="chain-container" class="flex flex-wrap items-center justify-center gap-2 sm:gap-3 md:gap-4 my-auto w-full max-w-5xl">
+                <!-- Dynamically populated -->
+            </div>
+
+            <!-- Choices Area -->
+            <div class="w-full flex flex-col items-center mt-auto mb-1 md:mb-3">
+                <p class="text-xs md:text-sm text-yellow-300 font-medium mb-2 glass-clear px-4 py-1 rounded-full border border-yellow-400/40 shadow-sm">
+                    <i class="fa-regular fa-eye mr-1.5"></i>จ้องที่คำตอบแล้ว <span class="text-white font-bold">กระพริบตา</span> (หรือคลิกเมาส์)
+                </p>
+                <div id="choices-container" class="flex flex-wrap justify-center w-full max-w-4xl gap-2 md:gap-3 px-2">
+                    <!-- Dynamically populated -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Educational Knowledge Modal -->
+        <div id="modal-knowledge" class="fixed inset-0 z-50 glass-clear bg-slate-950/80 flex flex-col items-center justify-center hidden p-4">
+            <div class="bg-slate-900/90 border-2 border-green-500/60 rounded-3xl p-5 md:p-8 max-w-2xl w-full text-center shadow-2xl backdrop-blur-md">
+                <div class="inline-flex items-center justify-center w-12 h-12 bg-green-500/20 text-green-400 rounded-full mb-3 border border-green-400/50">
+                    <i class="fa-solid fa-graduation-cap text-2xl"></i>
+                </div>
+                <h2 class="text-2xl md:text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-green-300 to-yellow-300 mb-1" id="know-title">
+                    ความรู้ประจำด่าน
+                </h2>
+                <p class="text-xs md:text-sm text-gray-300 mb-4" id="know-subtitle">สาระสำคัญทางวิทยาศาสตร์ เรื่อง โซ่อาหาร (Food Chain)</p>
+
+                <div class="bg-slate-800/80 p-3 rounded-xl border border-slate-700/60 mb-4 flex items-center justify-center gap-2 flex-wrap" id="know-chain-visual">
+                    <!-- Dynamic -->
+                </div>
+
+                <div class="bg-green-950/40 p-4 rounded-xl border border-green-500/30 text-left text-gray-200 text-xs md:text-base space-y-2 mb-6 max-h-[30vh] overflow-y-auto">
+                    <p id="know-description" class="leading-relaxed"></p>
+                    <div class="pt-2 border-t border-green-500/30 text-yellow-300 text-xs md:text-sm font-medium flex items-start gap-2 bg-yellow-500/10 p-3 rounded-lg">
+                        <i class="fa-solid fa-lightbulb text-yellow-400 text-base mt-0.5"></i>
+                        <span id="know-fact" class="leading-snug"></span>
+                    </div>
+                </div>
+
+                <button id="btn-next-level" class="px-8 py-3 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white font-bold text-lg rounded-full shadow-lg transition-transform hover:scale-105 active:scale-95">
+                    ไปด่านถัดไป <i class="fa-solid fa-arrow-right ml-2"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- End Screen -->
+        <div id="screen-end" class="absolute inset-0 z-50 glass-clear bg-slate-950/85 flex flex-col items-center justify-center hidden">
+            <div class="text-center bg-slate-900/90 p-8 rounded-3xl border-2 border-yellow-500/70 shadow-2xl max-w-lg w-[90%] relative overflow-hidden backdrop-blur-md">
+                <i class="fa-solid fa-trophy text-5xl text-yellow-400 mb-3 drop-shadow-[0_0_15px_rgba(250,204,21,0.8)]"></i>
+                <h1 class="text-4xl md:text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 to-yellow-500 mb-6" id="end-title">ภารกิจสำเร็จ!</h1>
+                
+                <div class="space-y-3 mb-8 text-lg bg-slate-800/80 p-4 rounded-2xl border border-slate-700">
+                    <div class="flex justify-between items-center border-b border-slate-700 pb-2">
+                        <span class="text-gray-300 text-sm">คะแนนรวม:</span>
+                        <span class="font-bold text-green-400 text-2xl" id="end-score">0</span>
+                    </div>
+                    <div class="flex justify-between items-center border-b border-slate-700 pb-2">
+                        <span class="text-gray-300 text-sm">เวลาที่ใช้:</span>
+                        <span class="font-bold text-white text-lg" id="end-time">00:00</span>
+                    </div>
+                    <div class="flex justify-between items-center border-b border-slate-700 pb-2">
+                        <span class="text-gray-300 text-sm">คอมโบสูงสุด:</span>
+                        <span class="font-bold text-yellow-400 text-lg" id="end-combo">x0</span>
+                    </div>
+                    <div class="flex flex-col items-center pt-2">
+                        <span class="text-gray-400 text-xs font-semibold uppercase tracking-widest mb-1">Grade</span>
+                        <span class="text-6xl font-black text-transparent bg-clip-text bg-gradient-to-b from-white to-gray-400" id="end-grade">S</span>
+                    </div>
+                </div>
+
+                <button id="btn-restart" class="px-8 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-full text-xl font-bold transition-transform hover:scale-105 active:scale-95 shadow-lg text-white">
+                    <i class="fa-solid fa-rotate-right mr-2"></i> เล่นอีกครั้ง
+                </button>
+            </div>
+        </div>
+
+        <!-- Feedback Overlay -->
+        <div id="feedback-overlay" class="fixed inset-0 z-[100] pointer-events-none flex items-center justify-center opacity-0 transition-opacity duration-300">
+            <div id="feedback-content" class="text-6xl md:text-8xl font-black drop-shadow-2xl scale-50 transition-transform duration-300 ease-out flex items-center gap-3">
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // Standard clean SVG generator helper to guarantee valid URL encoding
+        const createSvgUrl = (svgContent) => {
+            return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgContent.trim())}`;
+        };
+
+        const SVG_RAW = {
+            grass: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#15803d" rx="20"/><path d="M20,80 Q30,20 40,80 Q50,10 60,80 Q70,30 80,80 Q90,20 95,80 Z" fill="#4ade80"/><path d="M10,85 Q25,30 35,85 Q45,20 55,85" fill="#86efac"/></svg>`,
+            deer: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#78350f" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🦌</text></svg>`,
+            tiger: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#c2410c" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🐅</text></svg>`,
+            hawk: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#451a03" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🦅</text></svg>`,
+            phytoplankton: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#065f46" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🌿</text></svg>`,
+            smallFish: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#0284c7" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🐟</text></svg>`,
+            bigFish: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#1e40af" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🐠</text></svg>`,
+            shark: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#0f172a" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🦈</text></svg>`,
+            turtle: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#166534" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🐢</text></svg>`,
+            seaweed: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#047857" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🪸</text></svg>`,
+            parrot: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#b91c1c" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🦜</text></svg>`,
+            flower: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#be185d" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🌸</text></svg>`,
+            grasshopper: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#3f6212" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🦗</text></svg>`,
+            frog: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#15803d" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🐸</text></svg>`,
+            snake: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#064e3b" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🐍</text></svg>`,
+            bear: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#334155" rx="20"/><text x="50%" y="62%" dominant-baseline="middle" text-anchor="middle" font-size="52">🐻</text></svg>`
+        };
+
+        const SVG_ASSETS = {};
+        Object.keys(SVG_RAW).forEach(key => {
+            SVG_ASSETS[key] = createSvgUrl(SVG_RAW[key]);
+        });
+
+        // อัปเดตรูปภาพแบบกำหนดเอง (Custom Images) จาก URL ที่ระบุ
+        SVG_ASSETS.grass = 'https://i.postimg.cc/C5tb309C/images-(33).jpg';
+        SVG_ASSETS.smallFish = 'https://i.postimg.cc/RVdWJ4g8/images-(34).jpg';
+        SVG_ASSETS.tiger = 'https://i.postimg.cc/gJLh3Qxn/alg-malayan-tiger-el-paso-jpg.jpg';
+        SVG_ASSETS.hawk = 'https://i.postimg.cc/jd476zS5/brahaminy-kite-in-flight-underwings-haliastur-indus.jpg';
+        SVG_ASSETS.deer = 'https://i.postimg.cc/k5BRdzFT/Dortmund-Zoo-IMG-5518-a2.jpg';
+        SVG_ASSETS.frog = 'https://i.postimg.cc/Sxyk89nK/images-(37).jpg';
+        SVG_ASSETS.bear = 'https://i.postimg.cc/1tdLjnRc/images-(36).jpg';
+        SVG_ASSETS.snake = 'https://img1.pic.in.th/images/images-407e57016d0b0a19e0.jpg';
+        SVG_ASSETS.grasshopper = 'https://i.postimg.cc/c1pJK67B/holochlora-nigrotympana450.jpg';
+        SVG_ASSETS.flower = 'https://i.postimg.cc/MK9y27JT/images-(39).jpg';
+        SVG_ASSETS.phytoplankton = 'https://i.postimg.cc/hPNtdv9h/Mixed-phytoplankton-community-2.png';
+        SVG_ASSETS.shark = 'https://i.postimg.cc/28WfgwZj/images-(35).jpg';
+        SVG_ASSETS.bigFish = 'https://i.postimg.cc/cJ2hqQYC/images-(41).jpg';
+        SVG_ASSETS.parrot = 'https://img2.pic.in.th/images-38.jpg';
+        SVG_ASSETS.turtle = 'https://i.postimg.cc/FRXPdyK6/images-(42).jpg';
+        SVG_ASSETS.seaweed = 'https://i.postimg.cc/DyvMPPPt/p1.jpg';
+
+        const gameLevels = [
+            {
+                level: 1,
+                instruction: "เลือก 'ผู้บริโภคลำดับที่ 1' ที่กินหญ้าเป็นอาหาร",
+                chain: [
+                    { name: "หญ้า", role: "ผู้ผลิต", img: SVG_ASSETS.grass, type: "item" },
+                    { type: "missing" },
+                    { name: "เสือ", role: "ผู้บริโภคลำดับที่ 2", img: SVG_ASSETS.tiger, type: "item" }
+                ],
+                missingIndex: 1,
+                choices: [
+                    { id: "c1", name: "กวาง", role: "กินพืช", img: SVG_ASSETS.deer, isCorrect: true },
+                    { id: "c2", name: "เหยี่ยว", role: "กินเนื้อ", img: SVG_ASSETS.hawk, isCorrect: false },
+                    { id: "c3", name: "ปลาเล็ก", role: "กินแพลงก์ตอน", img: SVG_ASSETS.smallFish, isCorrect: false }
+                ],
+                knowledge: {
+                    title: "โซ่อาหารในทุ่งหญ้า",
+                    description: "<b>หญ้า</b> เป็นผู้ผลิต (Producer) ที่สร้างอาหารด้วยตนเอง <b>กวาง</b> เป็นผู้บริโภคลำดับที่ 1 (Primary Consumer) ที่กินพืช และ <b>เสือ</b> เป็นผู้บริโภคลำดับที่ 2 ล่าสัตว์กินพืชเป็นอาหาร",
+                    fact: "พลังงานในโซ่อาหารจะถ่ายทอดจากผู้ผลิตไปยังผู้บริโภคตามลำดับขั้น!"
+                }
+            },
+            {
+                level: 2,
+                instruction: "เลือก 'ผู้บริโภคลำดับที่ 2' ที่กินปลาเล็กเป็นอาหาร",
+                chain: [
+                    { name: "แพลงก์ตอนพืช", role: "ผู้ผลิต", img: SVG_ASSETS.phytoplankton, type: "item" },
+                    { name: "ปลาเล็ก", role: "ผู้บริโภค 1", img: SVG_ASSETS.smallFish, type: "item" },
+                    { type: "missing" },
+                    { name: "ฉลาม", role: "ผู้บริโภคสูงสุด", img: SVG_ASSETS.shark, type: "item" }
+                ],
+                missingIndex: 2,
+                choices: [
+                    { id: "c1", name: "เต่าทะเล", role: "กินพืช/สัตว์เล็ก", img: SVG_ASSETS.turtle, isCorrect: false },
+                    { id: "c2", name: "ปลาใหญ่", role: "กินปลาเล็ก", img: SVG_ASSETS.bigFish, isCorrect: true },
+                    { id: "c3", name: "สาหร่าย", role: "ผู้ผลิต", img: SVG_ASSETS.seaweed, isCorrect: false },
+                    { id: "c4", name: "นกแก้ว", role: "กินผลไม้", img: SVG_ASSETS.parrot, isCorrect: false }
+                ],
+                knowledge: {
+                    title: "ระบบนิเวศทางทะเล",
+                    description: "เริ่มจาก <b>แพลงก์ตอนพืช</b> สังเคราะห์แสงเพื่อสร้างอาหาร ถ่ายทอดพลังงานให้ <b>ปลาเล็ก</b> ➔ <b>ปลาใหญ่</b> ➔ และถูกล่าโดย <b>ฉลาม</b>",
+                    fact: "แพลงก์ตอนพืชในมหาสมุทรสร้างออกซิเจนมากกว่า 50% ของโลกเรา!"
+                }
+            },
+            {
+                level: 3,
+                instruction: "เติมโซ่อาหารให้สมบูรณ์ โดยเลือก 'ผู้บริโภคลำดับที่ 3'",
+                chain: [
+                    { name: "ดอกไม้", role: "ผู้ผลิต", img: SVG_ASSETS.flower, type: "item" },
+                    { name: "ตั๊กแตน", role: "ผู้บริโภค 1", img: SVG_ASSETS.grasshopper, type: "item" },
+                    { name: "กบ", role: "ผู้บริโภค 2", img: SVG_ASSETS.frog, type: "item" },
+                    { type: "missing" },
+                    { name: "เหยี่ยว", role: "ผู้บริโภคสูงสุด", img: SVG_ASSETS.hawk, type: "item" }
+                ],
+                missingIndex: 3,
+                choices: [
+                    { id: "c1", name: "งู", role: "กินกบ", img: SVG_ASSETS.snake, isCorrect: true },
+                    { id: "c2", name: "หมี", role: "กินหลากหลาย", img: SVG_ASSETS.bear, isCorrect: false },
+                    { id: "c3", name: "นกแก้ว", role: "กินผลไม้", img: SVG_ASSETS.parrot, isCorrect: false },
+                    { id: "c4", name: "เสือ", role: "สัตว์กินเนื้อใหญ่", img: SVG_ASSETS.tiger, isCorrect: false }
+                ],
+                knowledge: {
+                    title: "โซ่อาหาร 5 ลำดับขั้น",
+                    description: "ลำดับการถ่ายทอดพลังงาน: <b>ดอกไม้</b> ➔ <b>ตั๊กแตน</b> ➔ <b>กบ</b> ➔ <b>งู</b> ➔ <b>เหยี่ยว</b>",
+                    fact: "เมื่อผู้บริโภคสูงสุดตายลง ร่างกายจะถูกย่อยสลายโดยผู้ย่อยสลาย (Decomposer) เพื่อคืนแร่ธาตุสู่ดิน"
+                }
+            }
+        ];
+
+        const State = {
+            currentLevel: 0,
+            score: 0,
+            combo: 0,
+            maxCombo: 0,
+            startTime: 0,
+            elapsedTime: 0,
+            status: 'loading',
+            cursor: { x: window.innerWidth/2, y: window.innerHeight/2, targetX: window.innerWidth/2, targetY: window.innerHeight/2 },
+            hoveredElementId: null,
+            blinkCooldown: false,
+            particles: [],
+            lastFrameTime: 0,
+            fps: 0,
+            usingMouse: false
+        };
+
+        const DOM = {
+            screens: {
+                loading: document.getElementById('screen-loading'),
+                menu: document.getElementById('screen-menu'),
+                hud: document.getElementById('hud'),
+                board: document.getElementById('game-board'),
+                modalKnowledge: document.getElementById('modal-knowledge'),
+                end: document.getElementById('screen-end')
+            },
+            ui: {
+                level: document.getElementById('ui-level'),
+                score: document.getElementById('ui-score'),
+                time: document.getElementById('ui-time'),
+                combo: document.getElementById('ui-combo'),
+                comboContainer: document.getElementById('ui-combo-container'),
+                fps: document.getElementById('ui-fps')
+            },
+            game: {
+                chainContainer: document.getElementById('chain-container'),
+                choicesContainer: document.getElementById('choices-container'),
+                questionText: document.getElementById('question-text'),
+                arCursor: document.getElementById('ar-cursor'),
+                feedbackOverlay: document.getElementById('feedback-overlay'),
+                feedbackContent: document.getElementById('feedback-content')
+            },
+            know: {
+                title: document.getElementById('know-title'),
+                subtitle: document.getElementById('know-subtitle'),
+                chainVisual: document.getElementById('know-chain-visual'),
+                description: document.getElementById('know-description'),
+                fact: document.getElementById('know-fact'),
+                btnNext: document.getElementById('btn-next-level')
+            },
+            video: document.getElementById('webcam'),
+            canvas: document.getElementById('output_canvas')
+        };
+        const ctx = DOM.canvas.getContext('2d');
+
+        function resizeCanvas() {
+            DOM.canvas.width = window.innerWidth;
+            DOM.canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Sound System using Tone.js
+        const sounds = {
+            synth: new Tone.PolySynth(Tone.Synth).toDestination(),
+            membrane: new Tone.MembraneSynth().toDestination(),
+            started: false,
+            
+            init: async function() {
+                if (!this.started) {
+                    await Tone.start();
+                    this.started = true;
+                    // Lower volume a bit
+                    this.synth.volume.value = -10;
+                    this.membrane.volume.value = -10;
+                }
+            },
+            
+            playBlink: function() {
+                if(!this.started) return;
+                this.membrane.triggerAttackRelease("C5", "32n");
+            },
+            
+            playCorrect: function() {
+                if(!this.started) return;
+                const now = Tone.now();
+                this.synth.triggerAttackRelease("C5", "8n", now);
+                this.synth.triggerAttackRelease("E5", "8n", now + 0.1);
+                this.synth.triggerAttackRelease("G5", "4n", now + 0.2);
+                this.synth.triggerAttackRelease("C6", "4n", now + 0.3);
+            },
+            
+            playWrong: function() {
+                if(!this.started) return;
+                const now = Tone.now();
+                this.membrane.triggerAttackRelease("G2", "8n", now);
+                this.membrane.triggerAttackRelease("C2", "4n", now + 0.15);
+            },
+            
+            playLevelUp: function() {
+                if(!this.started) return;
+                const now = Tone.now();
+                this.synth.triggerAttackRelease("F4", "8n", now);
+                this.synth.triggerAttackRelease("A4", "8n", now + 0.1);
+                this.synth.triggerAttackRelease("C5", "8n", now + 0.2);
+                this.synth.triggerAttackRelease("F5", "2n", now + 0.3);
+            },
+
+            playClick: function() {
+                if(!this.started) return;
+                this.synth.triggerAttackRelease("A5", "32n");
+            }
+        };
+
+        function calculateEAR(landmarks, eyeIndices) {
+            const outer = landmarks[eyeIndices[0]];
+            const inner = landmarks[eyeIndices[1]];
+            const top = landmarks[eyeIndices[2]];
+            const bottom = landmarks[eyeIndices[3]];
+
+            const horizontalDist = Math.sqrt(Math.pow(outer.x - inner.x, 2) + Math.pow(outer.y - inner.y, 2));
+            const verticalDist = Math.sqrt(Math.pow(top.x - bottom.x, 2) + Math.pow(top.y - bottom.y, 2));
+            
+            if (horizontalDist === 0) return 0;
+            return verticalDist / horizontalDist;
+        }
+
+        function onResults(results) {
+            ctx.clearRect(0, 0, DOM.canvas.width, DOM.canvas.height);
+
+            if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+                const landmarks = results.multiFaceLandmarks[0];
+
+                if (!State.usingMouse) {
+                    const nose = landmarks[1];
+                    const rawX = (1 - nose.x) * window.innerWidth;
+                    const rawY = nose.y * window.innerHeight;
+                    
+                    State.cursor.targetX = rawX;
+                    State.cursor.targetY = rawY;
+                }
+
+                const leftEAR = calculateEAR(landmarks, [33, 133, 159, 145]);
+                const rightEAR = calculateEAR(landmarks, [263, 362, 386, 374]);
+                const averageEAR = (leftEAR + rightEAR) / 2;
+                
+                if (averageEAR < 0.20 && !State.blinkCooldown && (State.status === 'playing' || State.status === 'modal')) {
+                    handleBlinkAction();
+                }
+
+                if (State.status === 'playing' || State.status === 'modal') {
+                    drawARLandmarks(landmarks);
+                }
+            }
+        }
+
+        function drawARLandmarks(landmarks) {
+            ctx.fillStyle = 'rgba(74, 222, 128, 0.5)';
+            const keyPoints = [1, 33, 133, 263, 362];
+            
+            keyPoints.forEach(index => {
+                const pt = landmarks[index];
+                const x = (1 - pt.x) * window.innerWidth;
+                const y = pt.y * window.innerHeight;
+                ctx.beginPath();
+                ctx.arc(x, y, 2.5, 0, 2 * Math.PI);
+                ctx.fill();
+            });
+        }
+
+        function handleBlinkAction() {
+            DOM.game.arCursor.classList.add('blinking');
+            setTimeout(() => DOM.game.arCursor.classList.remove('blinking'), 250);
+
+            sounds.playBlink();
+
+            State.blinkCooldown = true;
+            setTimeout(() => State.blinkCooldown = false, 800);
+
+            if (State.status === 'playing' && State.hoveredElementId) {
+                checkAnswer(State.hoveredElementId);
+            } else if (State.status === 'modal') {
+                proceedNextLevel();
+            }
+        }
+
+        function checkIntersections() {
+            if (State.status !== 'playing' && State.status !== 'modal') {
+                DOM.game.arCursor.style.display = 'none';
+                return;
+            }
+
+            DOM.game.arCursor.style.display = 'block';
+            DOM.game.arCursor.style.left = `${State.cursor.x}px`;
+            DOM.game.arCursor.style.top = `${State.cursor.y}px`;
+
+            DOM.game.arCursor.style.visibility = 'hidden';
+            const element = document.elementFromPoint(State.cursor.x, State.cursor.y);
+            DOM.game.arCursor.style.visibility = 'visible';
+
+            document.querySelectorAll('.choice-card').forEach(c => c.classList.remove('hovered'));
+
+            if (element) {
+                const choiceCard = element.closest('.choice-card');
+                const nextBtn = element.closest('#btn-next-level');
+
+                if (choiceCard && State.status === 'playing') {
+                    choiceCard.classList.add('hovered');
+                    State.hoveredElementId = choiceCard.dataset.id;
+                    DOM.game.arCursor.style.borderColor = '#60a5fa';
+                } else if (nextBtn && State.status === 'modal') {
+                    State.hoveredElementId = 'next_btn';
+                    DOM.game.arCursor.style.borderColor = '#60a5fa';
+                } else {
+                    State.hoveredElementId = null;
+                    DOM.game.arCursor.style.borderColor = '#4ade80';
+                }
+            }
+        }
+
+        function createParticles(x, y, color) {
+            for(let i=0; i<25; i++) {
+                State.particles.push({
+                    x: x, y: y,
+                    vx: (Math.random() - 0.5) * 12,
+                    vy: (Math.random() - 0.5) * 12,
+                    life: 1.0,
+                    color: color,
+                    size: Math.random() * 3 + 2
+                });
+            }
+        }
+
+        function drawParticles() {
+            for (let i = State.particles.length - 1; i >= 0; i--) {
+                const p = State.particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.025;
+
+                if (p.life <= 0) {
+                    State.particles.splice(i, 1);
+                } else {
+                    ctx.globalAlpha = p.life;
+                    ctx.fillStyle = p.color;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.globalAlpha = 1.0;
+                }
+            }
+        }
+
+        function gameLoop(timestamp) {
+            if (State.lastFrameTime) {
+                const delta = timestamp - State.lastFrameTime;
+                State.fps = Math.round(1000 / delta);
+                if(timestamp % 500 < 20) DOM.ui.fps.innerText = State.fps;
+            }
+            State.lastFrameTime = timestamp;
+
+            if (State.status === 'playing' || State.status === 'modal') {
+                State.elapsedTime = Math.floor((Date.now() - State.startTime) / 1000);
+                const mins = String(Math.floor(State.elapsedTime / 60)).padStart(2, '0');
+                const secs = String(State.elapsedTime % 60).padStart(2, '0');
+                DOM.ui.time.innerText = `${mins}:${secs}`;
+            }
+
+            State.cursor.x += (State.cursor.targetX - State.cursor.x) * 0.35;
+            State.cursor.y += (State.cursor.targetY - State.cursor.y) * 0.35;
+
+            checkIntersections();
+            drawParticles();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function renderLevel(levelIndex) {
+            const data = gameLevels[levelIndex];
+            DOM.ui.level.innerText = data.level;
+            DOM.game.questionText.innerText = data.instruction;
+            
+            // Render Compact Food Chain
+            DOM.game.chainContainer.innerHTML = '';
+            data.chain.forEach((item, index) => {
+                if (item.type === 'missing') {
+                    DOM.game.chainContainer.innerHTML += `
+                        <div class="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 border-2 border-dashed border-yellow-400/80 rounded-2xl flex items-center justify-center animate-pulse bg-transparent" id="slot-missing">
+                            <span class="text-2xl sm:text-3xl md:text-4xl text-yellow-400 font-extrabold" style="text-shadow: 0 2px 5px rgba(0,0,0,0.8);">?</span>
+                        </div>
+                    `;
+                } else {
+                    DOM.game.chainContainer.innerHTML += `
+                        <div class="flex flex-col items-center">
+                            <div class="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 rounded-2xl border border-white/30 bg-transparent flex items-center justify-center relative overflow-hidden backdrop-blur-sm shadow-[0_0_10px_rgba(0,0,0,0.3)]">
+                                <img src="${item.img}" class="w-full h-full object-contain drop-shadow-md">
+                                <div class="absolute bottom-0 inset-x-0 bg-black/40 pt-4 pb-0.5 text-center">
+                                    <span class="text-[10px] sm:text-xs font-bold text-white truncate px-1 block drop-shadow-md">${item.name}</span>
+                                </div>
+                            </div>
+                            <span class="text-[9px] sm:text-[11px] text-green-300 mt-1 font-medium bg-green-950/60 px-2 py-0.5 rounded-full border border-green-500/30">${item.role}</span>
+                        </div>
+                    `;
+                }
+
+                if (index < data.chain.length - 1) {
+                    DOM.game.chainContainer.innerHTML += `
+                        <div class="text-green-400 font-bold text-base sm:text-xl md:text-2xl drop-shadow-[0_2px_2px_rgba(0,0,0,0.8)]"><i class="fa-solid fa-arrow-right"></i></div>
+                    `;
+                }
+            });
+
+            // Render Compact Choices
+            DOM.game.choicesContainer.innerHTML = '';
+            const shuffledChoices = [...data.choices].sort(() => Math.random() - 0.5);
+            
+            shuffledChoices.forEach(choice => {
+                DOM.game.choicesContainer.innerHTML += `
+                    <div class="choice-card glass-card rounded-2xl p-1.5 cursor-pointer flex flex-col items-center w-24 sm:w-28 md:w-32 border border-white/20 transition-all duration-150 relative overflow-hidden shadow-[0_0_10px_rgba(0,0,0,0.3)]" data-id="${choice.id}">
+                        <div class="w-full h-16 sm:h-20 md:h-24 rounded-xl overflow-hidden mb-1 flex items-center justify-center bg-transparent">
+                            <img src="${choice.img}" class="w-full h-full object-contain pointer-events-none drop-shadow-md">
+                        </div>
+                        <h3 class="text-xs sm:text-sm font-bold text-white pointer-events-none text-center truncate w-full mb-0.5 z-10" style="text-shadow: 0 1px 3px rgba(0,0,0,0.8);">${choice.name}</h3>
+                        <p class="text-[10px] text-blue-300 text-center pointer-events-none font-medium truncate w-full z-10" style="text-shadow: 0 1px 3px rgba(0,0,0,0.8);">${choice.role}</p>
+                    </div>
+                `;
+            });
+        }
+
+        function checkAnswer(choiceId) {
+            State.status = 'feedback';
+            
+            const levelData = gameLevels[State.currentLevel];
+            const selectedChoice = levelData.choices.find(c => c.id === choiceId);
+            const slot = document.getElementById('slot-missing');
+            const rect = slot.getBoundingClientRect();
+
+            if (selectedChoice.isCorrect) {
+                createParticles(rect.left + rect.width/2, rect.top + rect.height/2, '#4ade80');
+                
+                sounds.playCorrect();
+
+                State.combo++;
+                if(State.combo > State.maxCombo) State.maxCombo = State.combo;
+                const points = 100 * State.combo;
+                State.score += points;
+                
+                DOM.ui.score.innerText = State.score;
+                DOM.ui.combo.innerText = State.combo;
+                if(State.combo > 1) {
+                    DOM.ui.comboContainer.classList.add('text-green-400');
+                    setTimeout(() => DOM.ui.comboContainer.classList.remove('text-green-400'), 400);
+                }
+
+                showFeedback('<i class="fa-solid fa-check-circle"></i> ถูกต้อง!', "text-green-400");
+
+                slot.classList.remove('border-dashed', 'border-yellow-400/80', 'animate-pulse', 'bg-transparent');
+                slot.classList.add('border-green-400', 'bg-green-950/40');
+                slot.innerHTML = `
+                    <div class="w-full h-full relative flex items-center justify-center bg-transparent rounded-xl overflow-hidden">
+                        <img src="${selectedChoice.img}" class="w-full h-full object-contain drop-shadow-md">
+                        <div class="absolute inset-0 bg-green-500/20 rounded-xl pointer-events-none border border-green-400"></div>
+                    </div>
+                `;
+
+                setTimeout(() => showKnowledgeModal(), 1200);
+
+            } else {
+                createParticles(rect.left + rect.width/2, rect.top + rect.height/2, '#ef4444');
+                
+                sounds.playWrong();
+                
+                State.combo = 0;
+                DOM.ui.combo.innerText = State.combo;
+                
+                showFeedback('<i class="fa-solid fa-xmark-circle"></i> ลองใหม่นะ!', "text-red-500");
+                
+                const card = document.querySelector(`[data-id="${choiceId}"]`);
+                if(card) {
+                    card.classList.add('border-red-500', 'bg-red-950/40');
+                    setTimeout(() => card.classList.remove('border-red-500', 'bg-red-950/40'), 1000);
+                }
+
+                setTimeout(() => { State.status = 'playing'; }, 1000);
+            }
+        }
+
+        function showFeedback(htmlText, colorClass) {
+            DOM.game.feedbackContent.innerHTML = htmlText;
+            DOM.game.feedbackContent.className = `text-5xl md:text-7xl font-black drop-shadow-2xl scale-50 transition-transform duration-300 ease-out flex items-center gap-3 ${colorClass}`;
+            
+            DOM.game.feedbackOverlay.style.opacity = '1';
+            
+            requestAnimationFrame(() => {
+                DOM.game.feedbackContent.classList.replace('scale-50', 'scale-100');
+            });
+            
+            setTimeout(() => {
+                DOM.game.feedbackContent.classList.replace('scale-100', 'scale-50');
+                DOM.game.feedbackOverlay.style.opacity = '0';
+            }, 900);
+        }
+
+        function showKnowledgeModal() {
+            State.status = 'modal';
+            
+            sounds.playLevelUp();
+
+            const levelData = gameLevels[State.currentLevel];
+            const know = levelData.knowledge;
+
+            DOM.know.title.innerText = know.title;
+            DOM.know.description.innerHTML = know.description;
+            DOM.know.fact.innerText = know.fact;
+
+            DOM.know.chainVisual.innerHTML = '';
+            levelData.chain.forEach((item, idx) => {
+                let imgUri = item.img;
+                let name = item.name;
+                if(item.type === 'missing') {
+                    const correctChoice = levelData.choices.find(c => c.isCorrect);
+                    imgUri = correctChoice.img;
+                    name = correctChoice.name;
+                }
+                DOM.know.chainVisual.innerHTML += `
+                    <div class="flex items-center gap-1.5 bg-slate-900/80 px-2.5 py-1 rounded-lg border border-slate-700">
+                        <img src="${imgUri}" class="w-6 h-6 object-cover rounded-md">
+                        <span class="font-bold text-white text-xs">${name}</span>
+                    </div>
+                `;
+                if(idx < levelData.chain.length - 1) {
+                    DOM.know.chainVisual.innerHTML += `<span class="text-green-400 font-bold text-sm"><i class="fa-solid fa-caret-right"></i></span>`;
+                }
+            });
+
+            DOM.screens.modalKnowledge.classList.remove('hidden');
+        }
+
+        function proceedNextLevel() {
+            DOM.screens.modalKnowledge.classList.add('hidden');
+            State.currentLevel++;
+            
+            if (State.currentLevel < gameLevels.length) {
+                State.status = 'playing';
+                renderLevel(State.currentLevel);
+            } else {
+                endGame();
+            }
+        }
+
+        function endGame() {
+            State.status = 'ended';
+            DOM.screens.board.classList.add('hidden');
+            DOM.screens.hud.classList.add('hidden');
+            DOM.game.arCursor.classList.add('hidden');
+            DOM.screens.end.classList.remove('hidden');
+
+            document.getElementById('end-score').innerText = State.score;
+            document.getElementById('end-time').innerText = DOM.ui.time.innerText;
+            document.getElementById('end-combo').innerText = `x${State.maxCombo}`;
+
+            let grade = 'C';
+            if (State.score >= 800) grade = 'S';
+            else if (State.score >= 500) grade = 'A';
+            else if (State.score >= 200) grade = 'B';
+            
+            const gradeEl = document.getElementById('end-grade');
+            gradeEl.innerText = grade;
+            if(grade === 'S') gradeEl.className = 'text-7xl font-black text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 to-yellow-500 drop-shadow-[0_0_15px_rgba(234,179,8,1)]';
+            else if(grade === 'A') gradeEl.className = 'text-6xl font-black text-transparent bg-clip-text bg-gradient-to-b from-green-300 to-emerald-500';
+            else gradeEl.className = 'text-6xl font-black text-transparent bg-clip-text bg-gradient-to-b from-blue-300 to-blue-500';
+        }
+
+        window.addEventListener('mousemove', (e) => {
+            State.usingMouse = true;
+            State.cursor.targetX = e.clientX;
+            State.cursor.targetY = e.clientY;
+            
+            clearTimeout(window.mouseTimeout);
+            window.mouseTimeout = setTimeout(() => {
+                State.usingMouse = false;
+            }, 2000);
+        });
+
+        window.addEventListener('click', (e) => {
+            sounds.init();
+
+            if (e.target.closest('#btn-start')) {
+                sounds.playClick();
+                startGame();
+                return;
+            }
+            if (e.target.closest('#btn-restart')) {
+                sounds.playClick();
+                DOM.screens.end.classList.add('hidden');
+                startGame();
+                return;
+            }
+            if (e.target.closest('#btn-next-level')) {
+                sounds.playClick();
+                proceedNextLevel();
+                return;
+            }
+
+            if (State.status === 'playing') {
+                const choiceCard = e.target.closest('.choice-card');
+                if (choiceCard) {
+                    checkAnswer(choiceCard.dataset.id);
+                } else if (State.hoveredElementId) {
+                    handleBlinkAction();
+                }
+            }
+        });
+
+        function startGame() {
+            DOM.screens.menu.classList.add('hidden');
+            DOM.screens.hud.classList.remove('hidden');
+            DOM.screens.board.classList.remove('hidden');
+            
+            State.currentLevel = 0;
+            State.score = 0;
+            State.combo = 0;
+            State.maxCombo = 0;
+            DOM.ui.score.innerText = '0';
+            DOM.ui.combo.innerText = '0';
+            
+            State.startTime = Date.now();
+            State.status = 'playing';
+            
+            renderLevel(State.currentLevel);
+        }
+
+        async function initGame() {
+            try {
+                const faceMesh = new FaceMesh({locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
+                }});
+                
+                faceMesh.setOptions({
+                    maxNumFaces: 1,
+                    refineLandmarks: true,
+                    minDetectionConfidence: 0.5,
+                    minTrackingConfidence: 0.5
+                });
+                
+                faceMesh.onResults(onResults);
+
+                const camera = new Camera(DOM.video, {
+                    onFrame: async () => {
+                        await faceMesh.send({image: DOM.video});
+                    },
+                    width: 640,
+                    height: 480
+                });
+                
+                await camera.start();
+                
+                DOM.screens.loading.style.opacity = '0';
+                setTimeout(() => {
+                    DOM.screens.loading.classList.add('hidden');
+                    DOM.screens.menu.classList.remove('hidden');
+                    State.status = 'menu';
+                }, 400);
+
+            } catch (error) {
+                console.warn("Camera fallback active:", error);
+                
+                DOM.screens.loading.innerHTML = `
+                    <div class="text-center p-6 glass-card rounded-3xl border border-red-500/30 max-w-sm">
+                        <i class="fa-solid fa-camera-slash text-5xl text-red-400 mb-3"></i>
+                        <h2 class="text-2xl font-bold text-white mb-2">ไม่สามารถเปิดกล้องได้</h2>
+                        <p class="text-gray-300 text-xs mb-4">ระบบเปลี่ยนเป็นโหมดการใช้เมาส์ให้เรียบร้อยแล้ว</p>
+                        <button id="btn-fallback-start" class="px-6 py-2.5 bg-blue-600 rounded-full text-lg font-bold text-white hover:bg-blue-500 shadow-lg">
+                            เล่นด้วยเมาส์
+                        </button>
+                    </div>
+                `;
+                
+                document.getElementById('btn-fallback-start').addEventListener('click', () => {
+                    DOM.screens.loading.classList.add('hidden');
+                    DOM.screens.menu.classList.remove('hidden');
+                    State.status = 'menu';
+                });
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.onload = initGame;
+    </script>
+</body>
+</html>
